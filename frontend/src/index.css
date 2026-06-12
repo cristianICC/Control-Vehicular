@@ -1,0 +1,282 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Tema claro (defecto) ──────────────────────────────────── */
+:root {
+  --page-bg:       #f1f5f9;   /* slate-100 */
+  --card-bg:       #ffffff;
+  --card-border:   #e2e8f0;   /* slate-200 */
+  --text-primary:  #1e293b;   /* slate-800 */
+  --text-secondary:#64748b;   /* slate-500 */
+  --input-bg:      #f8fafc;   /* slate-50 */
+  --input-border:  #cbd5e1;   /* slate-300 */
+}
+
+/* ── Tema oscuro ────────────────────────────────────────────── */
+.dark {
+  --page-bg:       #0f172a;   /* slate-950 */
+  --card-bg:       #1e293b;   /* slate-800 */
+  --card-border:   #334155;   /* slate-700 */
+  --text-primary:  #f1f5f9;   /* slate-100 */
+  --text-secondary:#94a3b8;   /* slate-400 */
+  --input-bg:      #1e293b;   /* slate-800 */
+  --input-border:  #475569;   /* slate-600 */
+}
+
+/* Aplicar variables al contenido principal (no al sidebar, ya es oscuro) */
+.theme-content {
+  background-color: var(--page-bg);
+  color: var(--text-primary);
+  min-height: 100vh;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Cards/panels */
+.dark .bg-white    { background-color: var(--card-bg) !important; }
+.dark .bg-slate-50 { background-color: #1e293b !important; }
+.dark .bg-gray-100 { background-color: #0f172a !important; }
+.dark .bg-slate-100{ background-color: #1e293b !important; }
+
+/* Texto */
+.dark .text-slate-800 { color: #f1f5f9 !important; }
+.dark .text-slate-700 { color: #e2e8f0 !important; }
+.dark .text-slate-600 { color: #cbd5e1 !important; }
+.dark .text-slate-500 { color: #94a3b8 !important; }
+.dark .text-slate-400 { color: #64748b !important; }
+
+/* Bordes */
+.dark .border-slate-200 { border-color: #334155 !important; }
+.dark .border-slate-100 { border-color: #1e293b !important; }
+
+/* Inputs en modo oscuro */
+.dark input, .dark select, .dark textarea {
+  background-color: var(--input-bg) !important;
+  border-color: var(--input-border) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Divisores */
+.dark .divide-slate-100 > * + * { border-color: #1e293b !important; }
+
+/* ═══════════════════════════════════════════════════════════════
+   ANIMACIONES UAGRM — Sistema de Control Vehicular
+   Basadas en patrones de animista.net, adaptadas para:
+     - Tablet-first (guardia en garita)
+     - Accesibilidad (respeta prefers-reduced-motion)
+     - GPU-only: solo transform y opacity (sin layout thrash)
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── PlacaScanner: línea de escaneo horizontal ───────────────── */
+@keyframes scanLine {
+  0%   { left: 0%;   opacity: 1; }
+  45%  { left: 95%;  opacity: 1; }
+  50%  { opacity: 0; }
+  55%  { left: 0%;   opacity: 0; }
+  60%  { opacity: 1; }
+  100% { left: 0%;   opacity: 1; }
+}
+
+/* ── Resultado QR del Guardia: scale-in-center con spring ────── */
+@keyframes resultadoEntrar {
+  from { opacity: 0; transform: scale(0.88) translateY(8px); }
+  to   { opacity: 1; transform: scale(1)    translateY(0); }
+}
+
+/* ── scale-in-center (animista) ─────────────────────────────── */
+@keyframes scaleInCenter {
+  0%   { transform: scale(0);   opacity: 0; }
+  100% { transform: scale(1);   opacity: 1; }
+}
+
+/* ── fade-in-bottom (animista) — tarjetas de vehículos ──────── */
+@keyframes fadeInBottom {
+  0%   { transform: translateY(20px); opacity: 0; }
+  100% { transform: translateY(0);    opacity: 1; }
+}
+
+/* ── slide-in-top (animista) — stats del admin ──────────────── */
+@keyframes slideInTop {
+  0%   { transform: translateY(-18px); opacity: 0; }
+  100% { transform: translateY(0);     opacity: 1; }
+}
+
+/* ── pulsate-fwd (animista) — vehículos sancionados, alertas ── */
+@keyframes pulsateFwd {
+  0%   { transform: scale(1); }
+  50%  { transform: scale(1.05); }
+  100% { transform: scale(1); }
+}
+
+/* ── heartbeat (animista) — badges de estado activo ─────────── */
+@keyframes heartbeat {
+  0%   { transform: scale(1); }
+  14%  { transform: scale(1.08); }
+  28%  { transform: scale(1); }
+  42%  { transform: scale(1.05); }
+  70%  { transform: scale(1); }
+}
+
+/* ── shake-horizontal (animista) — errores de validación ─────── */
+@keyframes shakeHorizontal {
+  0%, 100% { transform: translateX(0); }
+  10%, 30%, 50%, 70% { transform: translateX(-6px); }
+  20%, 40%, 60%      { transform: translateX(6px);  }
+  80%                { transform: translateX(4px);  }
+  90%                { transform: translateX(-4px); }
+}
+
+/* ── slide-in-left (animista) — sidebar mobile ──────────────── */
+@keyframes slideInLeft {
+  0%   { transform: translateX(-100%); opacity: 0; }
+  100% { transform: translateX(0);     opacity: 1; }
+}
+
+/* ── fade-slide-up — modales y cards ─────────────────────────── */
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── badge-entrar — badges de estado ─────────────────────────── */
+@keyframes badgeEntrar {
+  from { opacity: 0; transform: scale(0.7); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* ── Utilities de Tailwind extendidas ─────────────────────────── */
+@layer utilities {
+  /* Entradas de elementos */
+  .animate-scale-in       { animation: scaleInCenter 0.18s cubic-bezier(0.34,1.56,0.64,1) both; }
+  .animate-fade-bottom    { animation: fadeInBottom  0.25s ease-out both; }
+  .animate-slide-top      { animation: slideInTop    0.20s ease-out both; }
+  .animate-fade-slide-up  { animation: fadeSlideUp   0.20s ease-out both; }
+  .animate-badge-entrar   { animation: badgeEntrar   0.15s cubic-bezier(0.34,1.56,0.64,1) both; }
+
+  /* Estados y alertas */
+  .animate-pulsate        { animation: pulsateFwd 1.5s ease-in-out infinite; }
+  .animate-heartbeat      { animation: heartbeat  1.2s ease-in-out infinite; }
+  .animate-shake          { animation: shakeHorizontal 0.5s ease-in-out; }
+
+  /* Stagger para listas (delay por posición) */
+  .stagger-1  { animation-delay: 0.05s; }
+  .stagger-2  { animation-delay: 0.10s; }
+  .stagger-3  { animation-delay: 0.15s; }
+  .stagger-4  { animation-delay: 0.20s; }
+  .stagger-5  { animation-delay: 0.25s; }
+}
+
+/* ── text-pop-up-top (animista.net) ─────────────────────────────
+   Texto sube y aparece con sombra 3D desde abajo.
+   Ideal para títulos de página, encabezados institucionales.     */
+@keyframes textPopUpTop {
+  0% {
+    transform: translateY(8px);
+    text-shadow: none;
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    text-shadow:
+      0 1px 0 rgba(255,255,255,0.15),
+      0 2px 0 rgba(0,0,0,0.2),
+      0 3px 0 rgba(0,0,0,0.15),
+      0 4px 0 rgba(0,0,0,0.1),
+      0 8px 15px rgba(0,0,0,0.25);
+    opacity: 1;
+  }
+}
+
+/* Variante clara — para textos sobre fondos blancos (dashboard, módulos) */
+@keyframes textPopUpTopLight {
+  0% {
+    transform: translateY(8px);
+    text-shadow: none;
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    text-shadow:
+      0 1px 0 rgba(0,0,0,0.08),
+      0 2px 4px rgba(0,0,0,0.12);
+    opacity: 1;
+  }
+}
+
+@layer utilities {
+  /* Login / fondos oscuros — efecto 3D dorado */
+  .animate-text-pop-up   { animation: textPopUpTop      0.5s cubic-bezier(0.25,0.46,0.45,0.94) both; }
+  /* Dashboard / fondos claros — sombra sutil */
+  .animate-text-pop-up-l { animation: textPopUpTopLight 0.4s cubic-bezier(0.25,0.46,0.45,0.94) both; }
+}
+
+/* ── kenburns-top (animista) — zoom cinematográfico para fondos ─ */
+@keyframes kenburnsTop {
+  0%   { transform: scale(1)    translateY(0);   transform-origin: 50% 20%; }
+  100% { transform: scale(1.06) translateY(-8px); transform-origin: 50% 10%; }
+}
+
+/* ── slide-in-right (animista) — entradas desde la derecha ────── */
+@keyframes slideInRight {
+  0%   { transform: translateX(60px); opacity: 0; }
+  100% { transform: translateX(0);    opacity: 1; }
+}
+
+/* ── swing-bell (animista) — campana de notificaciones ─────────── */
+@keyframes swingBell {
+  0%   { transform: rotate(0deg);   transform-origin: 50% 0%; }
+  15%  { transform: rotate(18deg);  }
+  30%  { transform: rotate(-15deg); }
+  45%  { transform: rotate(12deg);  }
+  60%  { transform: rotate(-8deg);  }
+  75%  { transform: rotate(4deg);   }
+  90%  { transform: rotate(-2deg);  }
+  100% { transform: rotate(0deg);   }
+}
+
+/* ── bounce-in-top (animista) — QR éxito del guardia ───────────── */
+@keyframes bounceInTop {
+  0%   { transform: translateY(-40px); opacity: 0; animation-timing-function: ease-in; }
+  40%  { transform: translateY(0);      opacity: 1; animation-timing-function: ease-out; }
+  60%  { transform: translateY(-12px);              animation-timing-function: ease-in; }
+  75%  { transform: translateY(0);                  animation-timing-function: ease-out; }
+  85%  { transform: translateY(-5px);               animation-timing-function: ease-in; }
+  100% { transform: translateY(0);                  animation-timing-function: ease-out; }
+}
+
+/* ── flip-in-x-bottom (animista) — entrada de modales ──────────── */
+@keyframes flipInXBottom {
+  0%   { transform: perspective(400px) rotateX(25deg) translateY(20px); opacity: 0; }
+  100% { transform: perspective(400px) rotateX(0deg)  translateY(0);    opacity: 1; }
+}
+
+/* ── float (animista) — empty states, íconos decorativos ────────── */
+@keyframes float {
+  0%, 100% { transform: translateY(0px); }
+  50%       { transform: translateY(-8px); }
+}
+
+/* ── tracking-in-expand (animista) — títulos de módulos ────────── */
+@keyframes trackingInExpand {
+  0%   { letter-spacing: -0.5em; opacity: 0; }
+  40%  { opacity: 0.6; }
+  100% { letter-spacing: normal; opacity: 1; }
+}
+
+@layer utilities {
+  .animate-kenburns      { animation: kenburnsTop     20s ease-out infinite alternate; }
+  .animate-slide-right   { animation: slideInRight    0.3s cubic-bezier(0.25,0.46,0.45,0.94) both; }
+  .animate-swing-bell    { animation: swingBell       0.8s ease-in-out; }
+  .animate-bounce-top    { animation: bounceInTop     0.6s both; }
+  .animate-flip-modal    { animation: flipInXBottom   0.3s ease-out both; }
+  .animate-float         { animation: float           3s ease-in-out infinite; }
+  .animate-tracking-in  { animation: trackingInExpand 0.7s cubic-bezier(0.215,0.61,0.355,1) both; }
+}
+
+/* ── Respeta la preferencia de movimiento reducido ────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,25 @@
+from django.contrib import admin
+from .models import CategoriaEspacio, ZonaParqueo, EspacioParqueo, SesionParqueo
+
+
+@admin.register(CategoriaEspacio)
+class CategoriaEspacioAdmin(admin.ModelAdmin):
+    list_display = ("nombre", "es_discapacidad", "color")
+
+
+@admin.register(ZonaParqueo)
+class ZonaParqueoAdmin(admin.ModelAdmin):
+    list_display = ("nombre", "capacidad_total", "activo")
+    search_fields = ("nombre",)
+
+
+@admin.register(EspacioParqueo)
+class EspacioParqueoAdmin(admin.ModelAdmin):
+    list_display = ("numero", "zona", "categoria", "estado")
+    list_filter = ("zona", "categoria", "estado")
+
+
+@admin.register(SesionParqueo)
+class SesionParqueoAdmin(admin.ModelAdmin):
+    list_display = ("espacio", "vehiculo", "hora_entrada", "hora_salida", "estado")
+    list_filter = ("estado",)

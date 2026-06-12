@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Django
+*.sqlite3
+media/
+staticfiles/
+*.log
+
+# Celery beat runtime scheduler files
+celerybeat-schedule.bak
+celerybeat-schedule.dat
+celerybeat-schedule.dir
+
+# Pyright workspace config (root pyrightconfig.json is the canonical one)
+backend/pyrightconfig.json
+
+# Environment variables (credentials)
+.env
+.env.*
+!.env.example
+
+# Claude Code — archivos personales (NO commitear)
+.claude/memory/
+.claude/projects/
+.claude/settings.local.json
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
