@@ -11,7 +11,7 @@
  *   y detecta Error 4001 (token JWT expirado en WebSocket).
  */
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useQuery, useMutation, gql } from '@apollo/client'
+import { useQuery, useMutation, useLazyQuery, gql } from '@apollo/client'
 import {
   ShieldCheck, ArrowDownCircle, ArrowUpCircle, Camera, CameraOff,
   CheckCircle2, XCircle, Clock, ParkingSquare, UserCheck, DoorOpen,
@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { QrScanner }     from '../components/QrScanner'
 import { PlacaScanner } from '../components/PlacaScanner'
-import { PUNTOS_ACCESO_QUERY, REGISTROS_ACCESO_QUERY, ALERTAS_PANEL_QUERY, VEHICULOS_TEMPORALES_QUERY } from '../graphql/queries/acceso'
+import { PUNTOS_ACCESO_QUERY, REGISTROS_ACCESO_QUERY, ALERTAS_PANEL_QUERY, VEHICULOS_TEMPORALES_QUERY, SUGERIR_PLACA_QUERY } from '../graphql/queries/acceso'
 import { MARCAR_ALERTA_REVISADA_MUTATION, REGISTRAR_ACCESO_TEMPORAL_MUTATION, REGISTRAR_SALIDA_TEMPORAL_MUTATION } from '../graphql/mutations/acceso'
 import { VISITAS_ACTIVAS_QUERY } from '../graphql/queries/visitantes'
 import { useAccesoGuardia, type TipoAcceso, type AlertaInfo } from '../hooks/useAccesoGuardia'
@@ -34,23 +34,38 @@ const GUARDIA_STATS_QUERY = gql`
   }
 `
 
+const VEHICULOS_EN_CAMPUS_QUERY = gql`
+  query VehiculosEnCampus {
+    vehiculosEnCampus {
+      placa marca modelo propietario horaEntrada horasEnCampus
+    }
+  }
+`
+
 const METODO_LABEL: Record<string, string> = {
   qr_dinamico:  'QR Dinámico',
   qr_permanente:'QR',
   qr_delegacion:'QR Deleg.',
   pase_temporal:'Pase',
   manual:       'Manual',
+  offline:      '📴 Guardado offline',
 }
 
 export default function GuardiaDashboard() {
   type ModoScanner = 'qr' | 'placa' | 'manual'
-  const [tipo, setTipo]             = useState<TipoAcceso>('entrada')
+  const [tipo, setTipo]             = useState<TipoAcceso>('auto')
   const [modo, setModo]             = useState<ModoScanner>('qr')
   const [camaraActiva, setCamara]   = useState(false)
   const [placaActiva, setPlacaOcr]  = useState(false)
   const [placaManual, setPlaca]     = useState('')
   const [online, setOnline]         = useState(navigator.onLine)
   const [vehiculoNoEncontrado, setVehiculoNoEncontrado] = useState('')
+  const [sugerencia, setSugerencia] = useState<{ placa: string; marca: string; modelo: string; color: string; propietario: string } | null>(null)
+
+  const [buscarSugerencia] = useLazyQuery(SUGERIR_PLACA_QUERY, {
+    fetchPolicy: 'network-only',
+    onCompleted: (data) => setSugerencia(data?.sugerirPlacaCercana ?? null),
+  })
 
   // Hook de dominio con retry y manejo de errores
   const acceso     = useAccesoGuardia()
@@ -105,6 +120,12 @@ export default function GuardiaDashboard() {
   const [errorTemp, setErrorTemp] = useState('')
 
   const temporales = temporalesData?.vehiculosTemporalesActivos ?? []
+
+  const { data: enCampusData, refetch: refetchEnCampus } = useQuery(VEHICULOS_EN_CAMPUS_QUERY, {
+    pollInterval: 60_000,
+    fetchPolicy: 'cache-and-network',
+  })
+  const vehiculosEnCampus: any[] = enCampusData?.vehiculosEnCampus ?? []
 
   const { data: alertasData, refetch: refetchAlertas } = useQuery(ALERTAS_PANEL_QUERY, {
     variables: { limite: 20 },
@@ -170,6 +191,7 @@ export default function GuardiaDashboard() {
   const handleManual = useCallback(async () => {
     if (!placaManual.trim()) return
     setVehiculoNoEncontrado('')
+    setSugerencia(null)
     try {
       await registrarManual(placaManual, tipo)
       setPlaca('')
@@ -178,15 +200,18 @@ export default function GuardiaDashboard() {
     } catch (e: any) {
       const msg = e?.message ?? ''
       if (msg.toLowerCase().includes('no registrado') || msg.toLowerCase().includes('no encontrado')) {
-        setVehiculoNoEncontrado(placaManual.trim().toUpperCase())
+        const placa = placaManual.trim().toUpperCase()
+        setVehiculoNoEncontrado(placa)
+        buscarSugerencia({ variables: { placa } })
       }
     }
-  }, [registrarManual, placaManual, tipo, refetchRegistros, refetchStats])
+  }, [registrarManual, placaManual, tipo, refetchRegistros, refetchStats, buscarSugerencia])
 
   // Callback de placa OCR detectada — depende de registrarManual (estable)
   const handlePlacaOcr = useCallback(async (placa: string) => {
     setPlacaOcr(false)
     setVehiculoNoEncontrado('')
+    setSugerencia(null)
     try {
       await registrarManual(placa, tipo)
       refetchRegistros()
@@ -195,9 +220,10 @@ export default function GuardiaDashboard() {
       const msg = e?.message ?? ''
       if (msg.toLowerCase().includes('no registrado') || msg.toLowerCase().includes('no encontrado')) {
         setVehiculoNoEncontrado(placa)
+        buscarSugerencia({ variables: { placa } })
       }
     }
-  }, [registrarManual, tipo, refetchRegistros, refetchStats])
+  }, [registrarManual, tipo, refetchRegistros, refetchStats, buscarSugerencia])
 
   const resultado = acceso.resultado
 
@@ -519,20 +545,38 @@ export default function GuardiaDashboard() {
         {/* ── Panel izquierdo: controles ─────────────────────── */}
         <div className="space-y-3">
 
-          {/* Toggle Entrada/Salida */}
-          <div className="grid grid-cols-2 gap-2">
-            {(['entrada', 'salida'] as TipoAcceso[]).map(t => (
-              <button key={t} onClick={() => setTipo(t)}
-                className={`flex items-center justify-center gap-2 py-3 rounded-xl font-semibold text-sm transition-colors
-                  ${t === tipo
-                    ? t === 'entrada' ? 'bg-green-500 text-white shadow-lg shadow-green-200' : 'bg-red-500 text-white shadow-lg shadow-red-200'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-300'
-                  }`}
-              >
-                {t === 'entrada' ? <ArrowDownCircle size={18} /> : <ArrowUpCircle size={18} />}
-                {t === 'entrada' ? 'Entrada' : 'Salida'}
-              </button>
-            ))}
+          {/* Toggle Auto / Entrada / Salida */}
+          <div className="grid grid-cols-3 gap-2">
+            <button onClick={() => setTipo('auto')}
+              className={`flex items-center justify-center gap-1.5 py-3 rounded-xl font-semibold text-sm transition-colors
+                ${'auto' === tipo
+                  ? 'bg-orange-500 text-white shadow-lg shadow-orange-200'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-300'
+                }`}
+            >
+              <RefreshCw size={16} />
+              Auto
+            </button>
+            <button onClick={() => setTipo('entrada')}
+              className={`flex items-center justify-center gap-1.5 py-3 rounded-xl font-semibold text-sm transition-colors
+                ${'entrada' === tipo
+                  ? 'bg-green-500 text-white shadow-lg shadow-green-200'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-300'
+                }`}
+            >
+              <ArrowDownCircle size={16} />
+              Entrada
+            </button>
+            <button onClick={() => setTipo('salida')}
+              className={`flex items-center justify-center gap-1.5 py-3 rounded-xl font-semibold text-sm transition-colors
+                ${'salida' === tipo
+                  ? 'bg-red-500 text-white shadow-lg shadow-red-200'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-300'
+                }`}
+            >
+              <ArrowUpCircle size={16} />
+              Salida
+            </button>
           </div>
 
           {/* ── Selector de modo: QR / Placa OCR / Manual ─────── */}
@@ -574,22 +618,69 @@ export default function GuardiaDashboard() {
             </div>
           )}
 
-          {/* Vehículo sin registro → opción de infracción */}
+          {/* Vehículo sin registro → sugerencia OCR + opción de infracción */}
           {vehiculoNoEncontrado && (
-            <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
-              <p className="text-sm font-semibold text-amber-800">
-                🚫 Vehículo <span className="font-mono">{vehiculoNoEncontrado}</span> sin registro
-              </p>
-              <p className="text-xs text-amber-700">¿Deseas registrar una infracción?</p>
-              <div className="flex gap-2">
-                <a href={`/infracciones?placa=${vehiculoNoEncontrado}`}
-                  className="flex-1 text-center text-xs bg-amber-500 hover:bg-amber-600 text-white py-2 rounded-lg font-medium transition-colors">
-                  Registrar infracción
-                </a>
-                <button onClick={() => setVehiculoNoEncontrado('')}
-                  className="text-xs text-amber-600 hover:text-amber-800 px-3 py-2 rounded-lg border border-amber-300 hover:bg-amber-100 transition-colors">
-                  Ignorar
-                </button>
+            <div className="space-y-2">
+              {/* Tarjeta de sugerencia por placa cercana */}
+              {sugerencia && (
+                <div className="bg-blue-50 border-2 border-blue-400 rounded-xl p-3 space-y-2">
+                  <p className="text-xs font-bold text-blue-700 uppercase tracking-wide">
+                    ¿Quisiste decir?
+                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono font-black text-blue-900 text-lg leading-tight">
+                        {sugerencia.placa}
+                      </p>
+                      <p className="text-xs text-blue-700">
+                        {sugerencia.marca} {sugerencia.modelo}
+                        {sugerencia.color ? ` · ${sugerencia.color}` : ''}
+                      </p>
+                      {sugerencia.propietario && (
+                        <p className="text-xs text-blue-600 font-medium">
+                          {sugerencia.propietario}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      onClick={async () => {
+                        setSugerencia(null)
+                        setVehiculoNoEncontrado('')
+                        try {
+                          await registrarManual(sugerencia.placa, tipo)
+                          refetchRegistros()
+                          refetchStats()
+                        } catch (e: any) {
+                          const msg = e?.message ?? ''
+                          if (msg.toLowerCase().includes('no registrado') || msg.toLowerCase().includes('no encontrado')) {
+                            setVehiculoNoEncontrado(sugerencia.placa)
+                          }
+                        }
+                      }}
+                      className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-3 rounded-xl text-sm transition-colors"
+                    >
+                      Sí, confirmar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Placa no encontrada */}
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+                <p className="text-sm font-semibold text-amber-800">
+                  🚫 Vehículo <span className="font-mono">{vehiculoNoEncontrado}</span> sin registro
+                </p>
+                <p className="text-xs text-amber-700">¿Deseas registrar una infracción?</p>
+                <div className="flex gap-2">
+                  <a href={`/infracciones?placa=${vehiculoNoEncontrado}`}
+                    className="flex-1 text-center text-xs bg-amber-500 hover:bg-amber-600 text-white py-2 rounded-lg font-medium transition-colors">
+                    Registrar infracción
+                  </a>
+                  <button onClick={() => { setVehiculoNoEncontrado(''); setSugerencia(null) }}
+                    className="text-xs text-amber-600 hover:text-amber-800 px-3 py-2 rounded-lg border border-amber-300 hover:bg-amber-100 transition-colors">
+                    Ignorar
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -637,7 +728,7 @@ export default function GuardiaDashboard() {
           )}
 
           {/* ── Sugerencia de guía de parqueo tras entrada exitosa ── */}
-          {resultado?.ok && tipo === 'entrada' && (
+          {resultado?.ok && resultado.tipo === 'entrada' && (
             <div className="bg-violet-50 border border-violet-200 rounded-xl p-3 flex items-center gap-3">
               <span className="text-xl shrink-0">🅿</span>
               <div className="flex-1 min-w-0">
@@ -819,6 +910,44 @@ export default function GuardiaDashboard() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+    </div>
+
+    {/* ── Aún en campus ──────────────────────────────────────────────────── */}
+    <div className="mt-4 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+        <div className="flex items-center gap-2">
+          <ParkingSquare size={16} className="text-indigo-500" />
+          <span className="font-bold text-slate-700 text-sm">Aún en campus</span>
+          {vehiculosEnCampus.length > 0 && (
+            <span className="bg-indigo-100 text-indigo-700 text-xs font-bold px-2 py-0.5 rounded-full">
+              {vehiculosEnCampus.length}
+            </span>
+          )}
+        </div>
+        <button onClick={() => refetchEnCampus()} className="text-slate-400 hover:text-indigo-500 transition-colors">
+          <RefreshCw size={14} />
+        </button>
+      </div>
+      {vehiculosEnCampus.length === 0 ? (
+        <p className="text-center text-slate-400 text-xs py-6">Sin vehículos registrados en campus</p>
+      ) : (
+        <div className="divide-y divide-slate-50">
+          {vehiculosEnCampus.map((v: any) => (
+            <div key={v.placa} className="flex items-center justify-between px-4 py-2.5">
+              <div>
+                <p className="font-mono font-bold text-slate-800 text-sm">{v.placa}</p>
+                <p className="text-[11px] text-slate-500">{v.marca} {v.modelo} · {v.propietario}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs font-semibold text-slate-700">Entrada: {v.horaEntrada}</p>
+                <p className={`text-[11px] font-bold ${v.horasEnCampus >= 10 ? 'text-red-500' : v.horasEnCampus >= 6 ? 'text-amber-500' : 'text-slate-400'}`}>
+                  {v.horasEnCampus}h en campus
+                </p>
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>

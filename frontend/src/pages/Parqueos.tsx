@@ -14,6 +14,7 @@ import { VEHICULOS_QUERY } from '../graphql/queries/vehiculos'
 import {
   CREAR_ZONA_MUTATION, CREAR_ESPACIO_MUTATION,
   INICIAR_SESION_MUTATION, CERRAR_SESION_MUTATION,
+  CAMBIAR_ESTADO_ESPACIO_MUTATION,
 } from '../graphql/mutations/parqueos'
 import { useAuth } from '../hooks/useAuth'
 
@@ -97,6 +98,10 @@ export default function Parqueos() {
       cerrarModal(); if (zonaSelId) refetchEspacios(); refetchActivas()
     },
     onError(e) { setError(e.message) },
+  })
+  const [cambiarEstado, { loading: lEstado }] = useMutation(CAMBIAR_ESTADO_ESPACIO_MUTATION, {
+    onCompleted() { if (zonaSelId) refetchEspacios(); refetchZonas() },
+    onError(e) { alert(e.message) },
   })
   const [cerrarSesion, { loading: lCerrar }] = useMutation(CERRAR_SESION_MUTATION, {
     onCompleted(d) {
@@ -295,6 +300,22 @@ export default function Parqueos() {
                     <button onClick={() => cerrarSesion({ variables: { sesionId: e.sesionActivaId } })} disabled={lCerrar}
                       className="mt-1.5 text-[10px] bg-white/70 hover:bg-white rounded px-1.5 py-0.5 border border-current transition-colors disabled:opacity-40">
                       Salida
+                    </button>
+                  )}
+                  {e.estado === 'disponible' && esAdmin && (
+                    <button
+                      onClick={() => { if (confirm(`¿Poner ${e.numero} en mantenimiento?`)) cambiarEstado({ variables: { espacioId: parseInt(e.id), nuevoEstado: 'mantenimiento' } }) }}
+                      disabled={lEstado}
+                      className="mt-1.5 text-[10px] bg-white/70 hover:bg-white rounded px-1.5 py-0.5 border border-current transition-colors disabled:opacity-40">
+                      🔧 Mantenim.
+                    </button>
+                  )}
+                  {e.estado === 'mantenimiento' && esAdmin && (
+                    <button
+                      onClick={() => { if (confirm(`¿Marcar ${e.numero} como disponible?`)) cambiarEstado({ variables: { espacioId: parseInt(e.id), nuevoEstado: 'disponible' } }) }}
+                      disabled={lEstado}
+                      className="mt-1.5 text-[10px] bg-white/70 hover:bg-white rounded px-1.5 py-0.5 border border-current transition-colors disabled:opacity-40">
+                      ✅ Disponible
                     </button>
                   )}
                 </div>

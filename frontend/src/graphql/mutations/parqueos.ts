@@ -43,3 +43,12 @@ export const CERRAR_SESION_MUTATION = gql`
     }
   }
 `
+
+export const CAMBIAR_ESTADO_ESPACIO_MUTATION = gql`
+  mutation CambiarEstadoEspacio($espacioId: Int!, $nuevoEstado: String!) {
+    cambiarEstadoEspacio(espacioId: $espacioId, nuevoEstado: $nuevoEstado) {
+      id numero estado
+      zona { nombre }
+    }
+  }
+`

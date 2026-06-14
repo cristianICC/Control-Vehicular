@@ -39,4 +39,9 @@ app.conf.beat_schedule = {
         "task": "visitantes.auto_cerrar_visitas",
         "schedule": 1800.0,
     },
+    # Diariamente a las 22:00 — parte nocturno con vehículos aún en campus
+    "parte-nocturno-diario": {
+        "task": "parqueos.parte_nocturno",
+        "schedule": crontab(hour=22, minute=0),
+    },
 }

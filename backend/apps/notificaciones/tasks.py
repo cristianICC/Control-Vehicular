@@ -316,3 +316,76 @@ def detectar_anomalias_acceso():
         )
 
     return f"detectar_anomalias_acceso: {creadas} alertas creadas para {ayer}"
+
+
+@shared_task(name="parqueos.parte_nocturno")
+def parte_nocturno():
+    """
+    Tarea programada diaria (22:00) — Parte nocturno de cierre de jornada.
+    Detecta vehículos cuyo último acceso fue 'entrada' (siguen en campus)
+    y notifica a todos los Guardias y Administradores.
+    """
+    from django.db.models import Subquery, OuterRef
+    from django.utils import timezone
+    from apps.acceso.models import RegistroAcceso
+    from apps.vehiculos.models import Vehiculo
+    from apps.usuarios.models import UsuarioRol
+
+    ahora = timezone.now()
+
+    ultimo_tipo = (
+        RegistroAcceso.objects
+        .filter(vehiculo=OuterRef('pk'))
+        .order_by('-timestamp')
+        .values('tipo')[:1]
+    )
+    ultima_entrada_ts = (
+        RegistroAcceso.objects
+        .filter(vehiculo=OuterRef('pk'), tipo='entrada')
+        .order_by('-timestamp')
+        .values('timestamp')[:1]
+    )
+
+    vehiculos = (
+        Vehiculo.objects
+        .annotate(ultimo_tipo=Subquery(ultimo_tipo),
+                  ultima_entrada=Subquery(ultima_entrada_ts))
+        .filter(ultimo_tipo='entrada')
+        .select_related('propietario')
+    )
+
+    total = vehiculos.count()
+    if total == 0:
+        return "parte_nocturno: sin vehículos en campus"
+
+    lineas = []
+    for v in vehiculos:
+        horas = round((ahora - v.ultima_entrada).total_seconds() / 3600, 1) if v.ultima_entrada else 0
+        hora_str = v.ultima_entrada.strftime('%H:%M') if v.ultima_entrada else '—'
+        lineas.append(f"• {v.placa} — entrada {hora_str} ({horas}h en campus)")
+
+    detalle = "\n".join(lineas[:20])
+    if total > 20:
+        detalle += f"\n... y {total - 20} más"
+
+    titulo  = f"🌙 Parte nocturno: {total} vehículo{'s' if total != 1 else ''} aún en campus"
+    mensaje = f"Cierre de jornada {ahora.strftime('%d/%m/%Y %H:%M')}:\n{detalle}"
+
+    destinatarios = (
+        UsuarioRol.objects
+        .filter(rol__nombre__in=["Administrador", "Guardia"])
+        .select_related("usuario")
+        .distinct()
+    )
+    notificados = 0
+    for ur in destinatarios:
+        _enviar_notificacion_ws(
+            usuario_id=ur.usuario_id,
+            titulo=titulo,
+            mensaje=mensaje,
+            tipo_codigo="alerta_anomalia",
+            datos_extra={"total_en_campus": total, "fecha": ahora.date().isoformat()},
+        )
+        notificados += 1
+
+    return f"parte_nocturno: {total} vehículos en campus — {notificados} notificaciones enviadas"

@@ -1,11 +1,25 @@
 import hashlib
 import hmac
+import re
 import secrets
 import struct
 import time
 import uuid
 from django.db import models
 from django.conf import settings
+
+# Formato canónico boliviano: ABC-1234  (2-3 letras, guión, 3-4 dígitos + letra opcional)
+_PLACA_CANON_RE = re.compile(r'^([A-Z]{2,3})(\d{3,4}[A-Z]?)$')
+
+def _normalizar_placa(placa: str) -> str:
+    """Devuelve la placa en formato canónico boliviano ABC-1234.
+    Elimina separadores (guiones, espacios), pone en mayúsculas y
+    reinserta el guión en la posición correcta si el patrón coincide."""
+    limpia = re.sub(r'[^A-Z0-9]', '', placa.upper().strip())
+    m = _PLACA_CANON_RE.match(limpia)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}"
+    return limpia  # placa no estándar: se guarda limpia sin separadores
 
 QR_INTERVAL = 30  # segundos por ventana TOTP
 
@@ -109,6 +123,8 @@ class Vehiculo(models.Model):
         ]
 
     def save(self, *args, **kwargs):
+        if self.placa:
+            self.placa = _normalizar_placa(self.placa)
         if not self.codigo_qr:
             self.codigo_qr = hashlib.sha256(
                 f"{self.placa}-{uuid.uuid4()}".encode()

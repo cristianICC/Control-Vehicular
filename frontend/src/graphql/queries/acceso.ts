@@ -41,6 +41,14 @@ export const VEHICULOS_TEMPORALES_QUERY = gql`
   }
 `
 
+export const SUGERIR_PLACA_QUERY = gql`
+  query SugerirPlacaCercana($placa: String!) {
+    sugerirPlacaCercana(placa: $placa) {
+      placa marca modelo color propietario
+    }
+  }
+`
+
 export const ALERTAS_PANEL_QUERY = gql`
   query AlertasActivasPanel($limite: Int) {
     alertasActivasPanel(limite: $limite) {

@@ -15,7 +15,7 @@ import {
 
 // ── Tipos estrictos alineados con el schema Strawberry ───────────────────
 
-export type TipoAcceso = 'entrada' | 'salida'
+export type TipoAcceso = 'entrada' | 'salida' | 'auto'
 
 export interface AlertaInfo {
   id:             number
@@ -31,6 +31,7 @@ export interface ResultadoAcceso {
   mensaje: string
   placa?:  string
   metodo?: string
+  tipo?:   'entrada' | 'salida'
   alertas: AlertaInfo[]
 }
 
@@ -133,7 +134,7 @@ export function useAccesoGuardia() {
     if (!navigator.onLine) {
       mostrarResultado({
         ok: false, alertas: [],
-        mensaje: 'Sin conexión a internet. El acceso no pudo registrarse.',
+        mensaje: 'Sin internet — usa la pestaña Manual o Placa OCR para registrar sin QR',
       }, 8000)
       enEjecucionRef.current = false
       return
@@ -160,11 +161,13 @@ export function useAccesoGuardia() {
         fecha:          a.fecha,
         vehiculoPlaca:  a.vehiculoPlaca,
       }))
+      const tipoReal = (r.tipo ?? tipo) as 'entrada' | 'salida'
       mostrarResultado({
         ok:      true,
-        mensaje: tipo === 'entrada' ? 'Entrada registrada' : 'Salida registrada',
+        mensaje: tipoReal === 'entrada' ? 'Entrada registrada' : 'Salida registrada',
         placa:   r.placaVehiculo,
         metodo:  r.metodoAcceso,
+        tipo:    tipoReal,
         alertas,
       })
     } catch (err: unknown) {
@@ -186,26 +189,33 @@ export function useAccesoGuardia() {
 
     const puntoId = puntoIdRef.current
     if (!puntoId || !placa.trim()) { enEjecucionRef.current = false; return }
-    if (!navigator.onLine) {
-      mostrarResultado({ ok: false, mensaje: 'Sin conexión. Acceso no registrado.', alertas: [] }, 8000)
-      enEjecucionRef.current = false
-      return
-    }
-
+    // No bloquear offline — el Service Worker intercepta y guarda en IndexedDB
     setProcesando(true)
     try {
-      const result = await ejecutarConRetry(() =>
-        mutarManual({
-          variables: {
-            input: { puntoAccesoId: puntoId, placa: placa.trim().toUpperCase(), tipo },
-          },
-        })
-      )
+      const result = await mutarManual({
+        variables: {
+          input: { puntoAccesoId: puntoId, placa: placa.trim().toUpperCase(), tipo },
+        },
+      })
+      const r = result.data?.registrarAccesoManual
+
+      // Respuesta del SW en modo offline
+      if (r?.metodoAcceso === 'offline') {
+        mostrarResultado({
+          ok:      true,
+          mensaje: `Guardado sin conexión — se subirá al reconectar`,
+          placa:   r.placaVehiculo ?? placa.trim().toUpperCase(),
+          metodo:  'offline',
+          alertas: [],
+        }, 5000)
+        return
+      }
+
       if (result.errors?.length) {
         throw new Error(result.errors[0].message)
       }
-      const r = result.data?.registrarAccesoManual
       if (!r) throw new Error('Sin respuesta del servidor. Intenta de nuevo.')
+
       const alertasM: AlertaInfo[] = (r.alertasDetectadas ?? []).map((a: any) => ({
         id:             a.id,
         tipoAnomalia:   a.tipoAnomalia,
@@ -214,11 +224,13 @@ export function useAccesoGuardia() {
         fecha:          a.fecha,
         vehiculoPlaca:  a.vehiculoPlaca,
       }))
+      const tipoRealM = (r.tipo ?? tipo) as 'entrada' | 'salida'
       mostrarResultado({
         ok:      true,
-        mensaje: tipo === 'entrada' ? 'Entrada manual registrada' : 'Salida manual registrada',
+        mensaje: tipoRealM === 'entrada' ? 'Entrada manual registrada' : 'Salida manual registrada',
         placa:   r.placaVehiculo,
         metodo:  'manual',
+        tipo:    tipoRealM,
         alertas: alertasM,
       })
     } catch (err: unknown) {

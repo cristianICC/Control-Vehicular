@@ -24,11 +24,13 @@ export function useOfflineAccess() {
       .register('/sw.js')
       .then(reg => {
         setSwRegistrado(true)
-        // Escuchar mensajes del SW
         navigator.serviceWorker.addEventListener('message', handleSwMessage)
-        // Pedir sync si regresa la red
         window.addEventListener('online',  handleOnline)
         window.addEventListener('offline', handleOffline)
+        // Pedir el conteo de pendientes guardados (sobrevive a recargas de página)
+        navigator.serviceWorker.ready.then(r => {
+          r.active?.postMessage({ tipo: 'leer_pendientes' })
+        })
       })
       .catch(err => console.error('[SW] Error al registrar:', err))
 
@@ -46,8 +48,10 @@ export function useOfflineAccess() {
       case 'acceso_offline_guardado':
         setPendientes(n ?? 0)
         break
+      case 'pendientes_count':
+        setPendientes(n ?? 0)
+        break
       case 'acceso_registrado_online':
-        // acceso confirmado online — no hace falta actualizar pendientes
         break
       case 'sync_completada':
         setSincronizando(false)

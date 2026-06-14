@@ -9,6 +9,7 @@ Optimizaciones aplicadas:
   - Notificaciones a admins se envían en hilo separado para no bloquear la request.
 """
 import hashlib
+import re
 import secrets
 import uuid
 import strawberry
@@ -16,9 +17,14 @@ from strawberry.types import Info
 from typing import List, Optional
 from datetime import datetime, date
 from django.db import transaction
+from django.db.models import Value
+from django.db.models.functions import Replace
 
-from .models import TipoVehiculo, Vehiculo, DocumentoVehiculo, HistorialPropietario, VehiculoEstadoHistorial
+from .models import TipoVehiculo, Vehiculo, DocumentoVehiculo, HistorialPropietario, VehiculoEstadoHistorial, _normalizar_placa
 from apps.usuarios.utils import tiene_rol
+
+# Acepta con o sin guión: ABC1234 · ABC-1234 · AB1234 · AB-1234 etc.
+_PLACA_BO_RE = re.compile(r'^[A-Z]{2,3}-?\d{3,4}[A-Z]?$', re.IGNORECASE)
 
 ESTADOS_VALIDOS = ["pendiente", "activo", "inactivo", "sancionado"]
 
@@ -561,8 +567,22 @@ class VehiculosMutation:
             raise Exception("Autenticación requerida")
         if not tiene_rol(user, "Administrador") and input.propietario_id != user.pk:
             raise Exception("Solo puedes registrar vehículos a tu propia cuenta")
-        if Vehiculo.objects.filter(placa=input.placa.upper()).exists():
-            raise Exception(f"La placa {input.placa.upper()} ya está registrada en el sistema")
+        placa_raw = input.placa.upper().strip()
+        # Validar formato boliviano antes de cualquier otra cosa
+        if not _PLACA_BO_RE.match(re.sub(r'[^A-Z0-9-]', '', placa_raw)):
+            raise Exception(
+                f"Formato de placa inválido: '{placa_raw}'. "
+                "Formato esperado: ABC-1234 (2-3 letras + 3-4 dígitos)"
+            )
+        # Normalizar al formato canónico boliviano ABC-1234
+        placa_normalizada = _normalizar_placa(placa_raw)
+        # Verificar duplicado ignorando guiones/espacios (ZYX123 == ZYX-123)
+        placa_sin_sep = re.sub(r'[^A-Z0-9]', '', placa_normalizada)
+        if (Vehiculo.objects
+                .annotate(_cmp=Replace(Replace('placa', Value('-'), Value('')), Value(' '), Value('')))
+                .filter(_cmp=placa_sin_sep)
+                .exists()):
+            raise Exception(f"La placa {placa_normalizada} ya está registrada en el sistema")
         tipo       = TipoVehiculo.objects.filter(pk=input.tipo_id).first()
         propietario = Usuario.objects.filter(pk=input.propietario_id).first()
         if not tipo:
@@ -575,7 +595,7 @@ class VehiculosMutation:
         estado_inicial = "activo" if tiene_rol(user, "Administrador") else "pendiente"
         with transaction.atomic():
             vehiculo = Vehiculo.objects.create(
-                placa=input.placa.upper(),
+                placa=placa_normalizada,
                 tipo=tipo, propietario=propietario,
                 marca=input.marca, modelo=input.modelo,
                 anio=input.anio, color=input.color,

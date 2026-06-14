@@ -740,3 +740,59 @@ class ParqueosMutation:
         broadcast_disponibilidad(sesion.espacio.zona_id)
         return sesion
 
+    @strawberry.mutation
+    def cambiar_estado_espacio(
+        self, info: Info, espacio_id: int, nuevo_estado: str
+    ) -> EspacioParqueoType:
+        """
+        Cambia el estado de un espacio (disponible / mantenimiento).
+        Solo Administradores. No permite poner en mantenimiento un espacio
+        con sesión activa (vehículo dentro).
+        """
+        from apps.usuarios.utils import tiene_rol
+        from apps.acceso.utils import log_audit
+
+        user = info.context.request.user
+        if not user.is_authenticated:
+            raise Exception("Autenticación requerida")
+        if not tiene_rol(user, "Administrador"):
+            raise Exception("Solo los Administradores pueden cambiar el estado de un espacio")
+
+        ESTADOS_PERMITIDOS = {"disponible", "mantenimiento"}
+        if nuevo_estado not in ESTADOS_PERMITIDOS:
+            raise Exception(
+                f"Estado inválido. Opciones: {', '.join(ESTADOS_PERMITIDOS)}"
+            )
+
+        with transaction.atomic():
+            espacio = (
+                EspacioParqueo.objects
+                .select_for_update()
+                .select_related("zona")
+                .filter(pk=espacio_id)
+                .first()
+            )
+            if not espacio:
+                raise Exception("Espacio no encontrado")
+
+            # No permitir poner en mantenimiento si hay un vehículo dentro
+            if nuevo_estado == "mantenimiento" and espacio.estado == "ocupado":
+                raise Exception(
+                    f"El espacio {espacio.numero} tiene un vehículo dentro. "
+                    "Cierra la sesión de parqueo antes de ponerlo en mantenimiento."
+                )
+
+            estado_anterior = espacio.estado
+            espacio.estado = nuevo_estado
+            espacio.save(update_fields=["estado"])
+
+            log_audit(
+                user, "estado_espacio_cambiado",
+                f"Espacio {espacio.zona.nombre}#{espacio.numero}: "
+                f"{estado_anterior} → {nuevo_estado}",
+                request=info.context.request,
+            )
+
+        broadcast_disponibilidad(espacio.zona_id)
+        return espacio
+

@@ -7,8 +7,28 @@ import uuid
 from django.utils import timezone
 from datetime import timedelta
 
+from django.db.models import Subquery, OuterRef
 from .models import PuntoAcceso, QrSesion, PaseTemporal, RegistroAcceso, AuditLog, AlertaAcceso
 from datetime import date
+
+
+@strawberry.type
+class SugerenciaPlacaType:
+    placa:       str
+    marca:       str
+    modelo:      str
+    color:       str
+    propietario: str
+
+
+@strawberry.type
+class VehiculoEnCampusType:
+    placa:          str
+    marca:          str
+    modelo:         str
+    propietario:    str
+    hora_entrada:   str
+    horas_en_campus: float
 
 
 def _validar_transicion_acceso(vehiculo, tipo_solicitado: str) -> None:
@@ -402,6 +422,7 @@ def _detectar_anomalias_acceso(vehiculo, tipo_acceso: str) -> list:
     Detecta:
       1. Frecuencia excesiva: >3 entradas en las últimas 2 horas
       2. Sanciones pendientes: vehículo con deudas activas
+      3. Documentos vencidos o por vencer (SOAT, Revisión Técnica)
     """
     from datetime import timedelta
     if tipo_acceso != "entrada":
@@ -465,6 +486,65 @@ def _detectar_anomalias_acceso(vehiculo, tipo_acceso: str) -> list:
                 )
                 _broadcast_alerta_ws(a, vehiculo)
                 nuevas.append(a)
+    except Exception:
+        pass
+
+    # ── 3. Documentos vencidos o próximos a vencer (SOAT / Revisión Técnica) ──
+    try:
+        from apps.vehiculos.models import DocumentoVehiculo
+        DOCS_CRITICOS = {"soat", "tecnica"}
+        LABELS = {"soat": "SOAT", "tecnica": "Revisión Técnica"}
+
+        docs = DocumentoVehiculo.objects.filter(
+            vehiculo=vehiculo,
+            tipo_doc__in=DOCS_CRITICOS,
+        )
+        for doc in docs:
+            dias = (doc.fecha_vencimiento - hoy).days
+            if dias > 30:
+                continue  # vigente, sin alerta
+
+            ya_existe = AlertaAcceso.objects.filter(
+                vehiculo=vehiculo,
+                tipo_anomalia="documento_vencido",
+                revisada=False,
+                fecha__gte=ahora - timedelta(hours=24),
+                datos_extra__tipo_doc=doc.tipo_doc,
+            ).exists()
+            if ya_existe:
+                continue
+
+            label = LABELS.get(doc.tipo_doc, doc.tipo_doc.upper())
+            if dias < 0:
+                severidad   = "critica"
+                descripcion = (
+                    f"{vehiculo.placa}: {label} vencido hace {abs(dias)} día(s) "
+                    f"(venció el {doc.fecha_vencimiento.strftime('%d/%m/%Y')}). "
+                    "Vehículo circula sin seguro obligatorio."
+                )
+            else:
+                severidad   = "advertencia"
+                descripcion = (
+                    f"{vehiculo.placa}: {label} vence en {dias} día(s) "
+                    f"({doc.fecha_vencimiento.strftime('%d/%m/%Y')}). "
+                    "Notificar al propietario."
+                )
+
+            a = AlertaAcceso.objects.create(
+                vehiculo=vehiculo,
+                tipo_anomalia="documento_vencido",
+                severidad=severidad,
+                descripcion=descripcion,
+                fecha_analisis=hoy,
+                datos_extra={
+                    "tipo_doc":          doc.tipo_doc,
+                    "numero":            doc.numero,
+                    "fecha_vencimiento": doc.fecha_vencimiento.isoformat(),
+                    "dias_restantes":    dias,
+                },
+            )
+            _broadcast_alerta_ws(a, vehiculo)
+            nuevas.append(a)
     except Exception:
         pass
 
@@ -827,6 +907,107 @@ class AccesoQuery:
 
         return list(qs[:min(limite, 200)])
 
+    @strawberry.field
+    def vehiculos_en_campus(self, info: Info) -> List[VehiculoEnCampusType]:
+        """
+        Vehículos que actualmente están dentro del campus:
+        su último RegistroAcceso es tipo='entrada' sin salida posterior.
+        Accesible para Guardias y Administradores.
+        """
+        from apps.usuarios.utils import tiene_rol
+        from apps.vehiculos.models import Vehiculo
+
+        user = info.context.request.user
+        if not user.is_authenticated:
+            raise Exception("Autenticación requerida")
+        if not tiene_rol(user, "Guardia") and not tiene_rol(user, "Administrador"):
+            raise Exception("Solo Guardias y Administradores pueden ver esta información")
+
+        # Subconsulta: tipo del último acceso de cada vehículo
+        ultimo_tipo = (
+            RegistroAcceso.objects
+            .filter(vehiculo=OuterRef('pk'))
+            .order_by('-timestamp')
+            .values('tipo')[:1]
+        )
+        ultima_entrada_ts = (
+            RegistroAcceso.objects
+            .filter(vehiculo=OuterRef('pk'), tipo='entrada')
+            .order_by('-timestamp')
+            .values('timestamp')[:1]
+        )
+
+        vehiculos = (
+            Vehiculo.objects
+            .annotate(ultimo_tipo=Subquery(ultimo_tipo),
+                      ultima_entrada=Subquery(ultima_entrada_ts))
+            .filter(ultimo_tipo='entrada')
+            .select_related('propietario')
+        )
+
+        ahora = timezone.now()
+        resultado = []
+        for v in vehiculos:
+            horas = round((ahora - v.ultima_entrada).total_seconds() / 3600, 1) if v.ultima_entrada else 0
+            resultado.append(VehiculoEnCampusType(
+                placa=v.placa,
+                marca=v.marca,
+                modelo=v.modelo,
+                propietario=getattr(v.propietario, 'nombre_completo', str(v.propietario)),
+                hora_entrada=v.ultima_entrada.strftime('%H:%M') if v.ultima_entrada else '—',
+                horas_en_campus=horas,
+            ))
+        return sorted(resultado, key=lambda x: x.horas_en_campus, reverse=True)
+
+    @strawberry.field
+    def sugerir_placa_cercana(self, placa: str) -> Optional[SugerenciaPlacaType]:
+        """
+        Cuando el OCR lee mal 1 carácter, busca placas activas que difieran
+        en exactamente 1 posición (distancia Hamming = 1, mismo largo).
+        Solo devuelve sugerencia si hay UNA sola candidata — si hay varias
+        o ninguna, retorna null para no confundir al guardia.
+        """
+        import re
+        from apps.vehiculos.models import Vehiculo
+
+        limpia = re.sub(r"[^A-Z0-9]", "", placa.upper().strip())
+        if len(limpia) < 5:
+            return None
+
+        vehiculos_activos = list(
+            Vehiculo.objects
+            .filter(estado="activo")
+            .select_related("propietario")
+            .only("placa", "marca", "modelo", "color", "propietario")
+        )
+
+        candidatos = []
+        for v in vehiculos_activos:
+            v_limpia = re.sub(r"[^A-Z0-9]", "", v.placa)
+            if len(v_limpia) != len(limpia):
+                continue
+            diferencias = sum(a != b for a, b in zip(limpia, v_limpia))
+            if diferencias == 1:
+                candidatos.append(v)
+
+        if len(candidatos) != 1:
+            return None
+
+        v = candidatos[0]
+        nombre_propietario = ""
+        if v.propietario:
+            nombre_propietario = getattr(v.propietario, "nombre_completo", None) or \
+                f"{v.propietario.first_name} {v.propietario.last_name}".strip() or \
+                str(v.propietario)
+        return SugerenciaPlacaType(
+            placa=v.placa,
+            marca=v.marca or "",
+            modelo=v.modelo or "",
+            color=getattr(v, "color", "") or "",
+            propietario=nombre_propietario,
+        )
+
+
 
 # ──────────────────────────────────────────────
 # MUTATIONS
@@ -956,20 +1137,46 @@ class AccesoMutation:
         """
         from .services import resolver_codigo
 
-        if input.tipo not in ["entrada", "salida"]:
-            raise Exception("Tipo inválido. Opciones: entrada, salida")
+        from apps.usuarios.utils import tiene_rol
+        user = info.context.request.user
+        if not user.is_authenticated:
+            raise Exception("Autenticación requerida para registrar acceso")
+        if not tiene_rol(user, "Guardia") and not tiene_rol(user, "Administrador"):
+            raise Exception("Solo Guardias y Administradores pueden registrar accesos por QR")
+
+        if input.tipo not in ["entrada", "salida", "auto"]:
+            raise Exception("Tipo inválido. Opciones: entrada, salida, auto")
 
         punto = PuntoAcceso.objects.filter(pk=input.punto_acceso_id, activo=True).first()
         if not punto:
             raise Exception("Punto de acceso no encontrado o inactivo")
 
         # Resolver código — maneja TOTP, delegación y pase temporal de forma atómica
-        # tipo_acceso se pasa para validar tipo_delegacion antes de consumir el uso
-        resultado = resolver_codigo(input.codigo, tipo_acceso=input.tipo)
+        # En modo auto se omite la validación de tipo_delegacion (se determina después)
+        resultado = resolver_codigo(
+            input.codigo,
+            tipo_acceso=None if input.tipo == "auto" else input.tipo,
+        )
+
+        # En modo auto: determinar dirección según el último acceso del vehículo
+        if input.tipo == "auto":
+            if resultado.vehiculo:
+                ultimo = (
+                    RegistroAcceso.objects
+                    .filter(vehiculo=resultado.vehiculo)
+                    .order_by("-timestamp")
+                    .values("tipo")
+                    .first()
+                )
+                tipo_resuelto = "salida" if (ultimo and ultimo["tipo"] == "entrada") else "entrada"
+            else:
+                tipo_resuelto = "entrada"
+        else:
+            tipo_resuelto = input.tipo
 
         # Validar transición de estado (entrada/salida) — máquina de estados completa
         if resultado.vehiculo:
-            _validar_transicion_acceso(resultado.vehiculo, input.tipo)
+            _validar_transicion_acceso(resultado.vehiculo, tipo_resuelto)
 
         registrado_por = info.context.request.user if info.context.request.user.is_authenticated else None
 
@@ -985,7 +1192,7 @@ class AccesoMutation:
             vehiculo=resultado.vehiculo,
             qr_delegacion=resultado.qr_delegacion,
             pase_temporal=resultado.pase_temporal,
-            tipo=input.tipo,
+            tipo=tipo_resuelto,
             metodo_acceso=resultado.metodo_acceso,
             observacion=obs_extra,
             registrado_por=registrado_por,
@@ -1002,7 +1209,7 @@ class AccesoMutation:
         log_audit(
             registrado_por,
             "registrar_acceso",
-            f"{input.tipo.capitalize()} de {placa_log} en {punto.nombre} vía {resultado.metodo_acceso}",
+            f"{tipo_resuelto.capitalize()} de {placa_log} en {punto.nombre} vía {resultado.metodo_acceso}",
             request=info.context.request,
         )
 
@@ -1011,7 +1218,7 @@ class AccesoMutation:
         # ── Fix 2: Al registrar SALIDA, cerrar automáticamente la SesionParqueo activa ──
         # El espacio debe liberarse cuando el vehículo sale del campus, no solo
         # cuando el guardia lo hace manualmente desde el módulo de Parqueos.
-        if input.tipo == "salida" and resultado.vehiculo:
+        if tipo_resuelto == "salida" and resultado.vehiculo:
             from apps.parqueos.models import SesionParqueo as _SP
             sesion_activa = (
                 _SP.objects
@@ -1038,17 +1245,17 @@ class AccesoMutation:
             from apps.notificaciones.utils import enviar_notificacion
             from django.utils import timezone as _tz
             hora_str = _tz.localtime().strftime("%H:%M")
-            accion   = "entró a" if input.tipo == "entrada" else "salió de"
+            accion   = "entró a" if tipo_resuelto == "entrada" else "salió de"
 
             # Notificación en app (WebSocket) — siempre
             enviar_notificacion(
                 usuario=propietario,
                 titulo=f"Vehículo {accion} la universidad",
-                mensaje=f"{resultado.vehiculo.placa} registró {input.tipo} en {punto.nombre}.",
+                mensaje=f"{resultado.vehiculo.placa} registró {tipo_resuelto} en {punto.nombre}.",
                 tipo_codigo="acceso_vehiculo",
             )
 
-            if input.tipo == "entrada":
+            if tipo_resuelto == "entrada":
                 # Notificación de orientación de parqueo (abre modal en la app)
                 enviar_notificacion(
                     usuario=propietario,
@@ -1121,8 +1328,8 @@ class AccesoMutation:
         from django.db.models import Value
         from django.db.models.functions import Replace
         from apps.vehiculos.models import Vehiculo
-        if input.tipo not in ["entrada", "salida"]:
-            raise Exception("Tipo inválido. Opciones: entrada, salida")
+        if input.tipo not in ["entrada", "salida", "auto"]:
+            raise Exception("Tipo inválido. Opciones: entrada, salida, auto")
         punto = PuntoAcceso.objects.filter(pk=input.punto_acceso_id, activo=True).first()
         if not punto:
             raise Exception("Punto de acceso no encontrado o inactivo")
@@ -1147,14 +1354,27 @@ class AccesoMutation:
         if vehiculo.estado == "inactivo":
             raise Exception("Vehículo inactivo. Contacte a la administración.")
 
+        # En modo auto: determinar dirección según el último acceso del vehículo
+        if input.tipo == "auto":
+            ultimo = (
+                RegistroAcceso.objects
+                .filter(vehiculo=vehiculo)
+                .order_by("-timestamp")
+                .values("tipo")
+                .first()
+            )
+            tipo_resuelto = "salida" if (ultimo and ultimo["tipo"] == "entrada") else "entrada"
+        else:
+            tipo_resuelto = input.tipo
+
         # Validar transición de estado (entrada/salida) — máquina de estados completa
-        _validar_transicion_acceso(vehiculo, input.tipo)
+        _validar_transicion_acceso(vehiculo, tipo_resuelto)
 
         registrado_por = info.context.request.user if info.context.request.user.is_authenticated else None
         registro = RegistroAcceso.objects.create(
             punto_acceso=punto,
             vehiculo=vehiculo,
-            tipo=input.tipo,
+            tipo=tipo_resuelto,
             metodo_acceso="manual",
             observacion=input.observacion or "",
             registrado_por=registrado_por,
@@ -1162,12 +1382,12 @@ class AccesoMutation:
         log_audit(
             registrado_por,
             "acceso_manual",
-            f"{input.tipo.capitalize()} manual de {vehiculo.placa} en {punto.nombre}",
+            f"{tipo_resuelto.capitalize()} manual de {vehiculo.placa} en {punto.nombre}",
             request=info.context.request,
         )
 
         # Fix 2: cerrar SesionParqueo activa también en acceso manual de SALIDA
-        if input.tipo == "salida":
+        if tipo_resuelto == "salida":
             from apps.parqueos.models import SesionParqueo as _SP
             sesion = _SP.objects.select_related("espacio").filter(vehiculo=vehiculo, estado="activa").first()
             if sesion:
@@ -1188,7 +1408,7 @@ class AccesoMutation:
             .select_related("vehiculo")
             .order_by("-severidad", "-fecha")[:5]
         )
-        alertas_nuevas = _detectar_anomalias_acceso(vehiculo, input.tipo)
+        alertas_nuevas = _detectar_anomalias_acceso(vehiculo, tipo_resuelto)
         alertas_detectadas = alertas_existentes + alertas_nuevas
         registro._alertas_detectadas = alertas_detectadas
 
