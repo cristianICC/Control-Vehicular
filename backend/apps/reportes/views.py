@@ -64,7 +64,7 @@ def _fecha() -> str:
 
 
 def _auth(request: Any) -> bool:
-    """Return True if the request is authenticated."""
+    """Return True if the request is authenticated as Administrador."""
     # JWTAuthMiddleware already sets request.user from Authorization header.
     # For direct browser downloads we also accept ?token= query param.
     token = request.GET.get("token")
@@ -75,7 +75,10 @@ def _auth(request: Any) -> bool:
             request.user = auth.get_user(validated)
         except Exception:
             pass
-    return request.user.is_authenticated
+    if not request.user.is_authenticated:
+        return False
+    from apps.usuarios.utils import tiene_rol
+    return tiene_rol(request.user, "Administrador")
 
 
 # ─────────────────────────────────────────────────────────────

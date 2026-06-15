@@ -761,6 +761,34 @@ class VisitantesMutation:
                 f"salió ({duracion} min)",
                 request=info.context.request,
             )
+
+            # Auto-cerrar VehiculoTemporal si el visitante llegó con vehículo externo
+            placa_externa = visita.placa_vehiculo_visitante
+            if placa_externa:
+                from apps.acceso.models import VehiculoTemporal
+                vt = VehiculoTemporal.objects.filter(placa=placa_externa, activo=True).first()
+                if vt:
+                    vt.activo = False
+                    vt.hora_salida = visita.fecha_salida
+                    update_vt = ["activo", "hora_salida"]
+                    if vt.espacio_parqueo_id:
+                        from apps.parqueos.models import EspacioParqueo
+                        try:
+                            esp = EspacioParqueo.objects.get(pk=vt.espacio_parqueo_id)
+                            esp.estado = "disponible"
+                            esp.save(update_fields=["estado"])
+                            from apps.parqueos.schema import broadcast_disponibilidad
+                            broadcast_disponibilidad(esp.zona_id)
+                        except Exception:
+                            pass
+                        vt.espacio_parqueo = None
+                        update_vt.append("espacio_parqueo")
+                    vt.save(update_fields=update_vt)
+                    log_audit(
+                        user, "acceso_temporal_salida",
+                        f"Salida temporal auto-cerrada al finalizar visita: {placa_externa}",
+                        request=info.context.request,
+                    )
         return visita
 
     @strawberry.mutation
