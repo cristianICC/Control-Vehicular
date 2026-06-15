@@ -1,15 +1,19 @@
 from celery import shared_task
 from django.utils import timezone
+from django.db import models
 from datetime import timedelta
 
 
 @shared_task(name="acceso.limpiar_qr_expirados")
 def limpiar_qr_expirados():
+    # `usado` es @property calculada (usos_actual >= usos_max), no campo DB.
+    # La expiración se valida on-read vía `vigente`; aquí solo contamos los caducados.
     from .models import QrSesion
     resultado = QrSesion.objects.filter(
-        fecha_expiracion__lt=timezone.now(), usado=False
-    ).update(usado=True)
-    return f"QR de delegación expirados: {resultado}"
+        fecha_expiracion__lt=timezone.now(),
+        usos_actual__lt=models.F("usos_max"),
+    ).count()
+    return f"QR de delegación expirados sin agotar usos: {resultado}"
 
 
 @shared_task(name="acceso.limpiar_pases_expirados")

@@ -208,6 +208,19 @@ class RegistroAccesoType:
         """
         return getattr(self, "_destinatario_delegacion", None)
 
+    @strawberry.field
+    def espacio_sugerido(self) -> Optional["EspacioSugeridoType"]:
+        """Primer espacio disponible sugerido para asignar al vehículo al entrar."""
+        return getattr(self, "_espacio_sugerido", None)
+
+
+@strawberry.type
+class EspacioSugeridoType:
+    espacio_id:   int
+    numero:       str
+    zona_nombre:  str
+    zona_id:      int
+
 
 @strawberry.type
 class AuditLogType:
@@ -329,16 +342,17 @@ class AutorizacionAccesoExternoType:
 
 @strawberry.type
 class VehiculoTemporalType:
-    id:           int
-    placa:        str
-    tipo:         str
-    destino:      str
-    responsable:  str
-    hora_ingreso: datetime
-    hora_limite:  datetime
-    hora_salida:  Optional[datetime]
-    activo:       bool
-    observacion:  str
+    id:                int
+    placa:             str
+    tipo:              str
+    destino:           str
+    responsable:       str
+    hora_ingreso:      datetime
+    hora_limite:       datetime
+    hora_salida:       Optional[datetime]
+    activo:            bool
+    observacion:       str
+    espacio_parqueo_id: Optional[int]
 
     @strawberry.field
     def tipo_display(self) -> str:
@@ -412,6 +426,29 @@ def _broadcast_alerta_ws(alerta, vehiculo):
             )
     except Exception:
         pass
+
+
+def _resolver_espacio_sugerido(punto_acceso) -> Optional["EspacioSugeridoType"]:
+    """Devuelve el primer espacio disponible, priorizando la zona más cercana al punto de acceso."""
+    try:
+        from apps.parqueos.models import EspacioParqueo, ZonaParqueo
+        espacio = (
+            EspacioParqueo.objects
+            .filter(estado="disponible", zona__activa=True)
+            .select_related("zona")
+            .order_by("zona__nombre", "numero")
+            .first()
+        )
+        if not espacio:
+            return None
+        return EspacioSugeridoType(
+            espacio_id=espacio.pk,
+            numero=espacio.numero,
+            zona_nombre=espacio.zona.nombre,
+            zona_id=espacio.zona_id,
+        )
+    except Exception:
+        return None
 
 
 def _detectar_anomalias_acceso(vehiculo, tipo_acceso: str) -> list:
@@ -1316,6 +1353,13 @@ class AccesoMutation:
 
         registro._alertas_detectadas = alertas_detectadas
 
+        # Sugerir espacio de parqueo solo en entradas
+        tipo_resuelto_qr = getattr(registro, "tipo", input.tipo)
+        registro._espacio_sugerido = (
+            _resolver_espacio_sugerido(punto)
+            if tipo_resuelto_qr == "entrada" else None
+        )
+
         # ── Rastreo en vivo: sincronizar estado del vehículo en el mapa ──────
         if resultado.vehiculo and punto.latitud is not None:
             _sincronizar_rastreo(resultado.vehiculo, punto, input.tipo, registro, propietario)
@@ -1411,6 +1455,12 @@ class AccesoMutation:
         alertas_nuevas = _detectar_anomalias_acceso(vehiculo, tipo_resuelto)
         alertas_detectadas = alertas_existentes + alertas_nuevas
         registro._alertas_detectadas = alertas_detectadas
+
+        # Sugerir espacio de parqueo solo en entradas
+        registro._espacio_sugerido = (
+            _resolver_espacio_sugerido(punto)
+            if tipo_resuelto == "entrada" else None
+        )
 
         return registro
 
@@ -1706,6 +1756,56 @@ class AccesoMutation:
         return vt
 
     @strawberry.mutation
+    def asignar_espacio_temporal(
+        self, info: Info, vehiculo_temporal_id: int, espacio_id: int
+    ) -> "VehiculoTemporalType":
+        """Asigna un espacio de parqueo a un vehículo temporal activo."""
+        from apps.usuarios.utils import tiene_rol
+        from apps.acceso.models import VehiculoTemporal
+        from apps.parqueos.models import EspacioParqueo
+
+        user = info.context.request.user
+        if not user.is_authenticated:
+            raise Exception("Autenticación requerida")
+        if not (tiene_rol(user, "Guardia") or tiene_rol(user, "Administrador")):
+            raise Exception("Solo guardias y administradores pueden asignar espacios")
+
+        vt = VehiculoTemporal.objects.filter(pk=vehiculo_temporal_id, activo=True).first()
+        if not vt:
+            raise Exception("Vehículo temporal no encontrado o ya salió")
+
+        espacio = EspacioParqueo.objects.select_related("zona").filter(pk=espacio_id).first()
+        if not espacio:
+            raise Exception("Espacio de parqueo no encontrado")
+        if espacio.estado != "disponible":
+            raise Exception(f"El espacio {espacio.numero} no está disponible ({espacio.get_estado_display()})")
+
+        # Liberar espacio anterior si tenía uno
+        if vt.espacio_parqueo_id and vt.espacio_parqueo_id != espacio_id:
+            try:
+                anterior = EspacioParqueo.objects.get(pk=vt.espacio_parqueo_id)
+                anterior.estado = "disponible"
+                anterior.save(update_fields=["estado"])
+                from apps.parqueos.schema import broadcast_disponibilidad
+                broadcast_disponibilidad(anterior.zona_id)
+            except Exception:
+                pass
+
+        espacio.estado = "ocupado"
+        espacio.save(update_fields=["estado"])
+
+        vt.espacio_parqueo = espacio
+        vt.save(update_fields=["espacio_parqueo"])
+
+        from apps.parqueos.schema import broadcast_disponibilidad
+        broadcast_disponibilidad(espacio.zona_id)
+
+        log_audit(user, "espacio_temporal_asignado",
+                  f"Espacio {espacio.numero} asignado a temporal {vt.placa}",
+                  request=info.context.request)
+        return vt
+
+    @strawberry.mutation
     def registrar_salida_temporal(
         self, info: Info, placa: str, observacion: Optional[str] = ""
     ) -> "VehiculoTemporalType":
@@ -1724,11 +1824,27 @@ class AccesoMutation:
         if not vt:
             raise Exception(f"No hay acceso temporal activo para la placa {placa_upper}")
 
-        vt.activo     = False
+        vt.activo      = False
         vt.hora_salida = timezone.now()
         if observacion:
             vt.observacion = f"{vt.observacion} | Salida: {observacion}".strip(" |")
-        vt.save(update_fields=["activo", "hora_salida", "observacion"])
+        update_fields = ["activo", "hora_salida", "observacion"]
+
+        # Liberar espacio de parqueo si el temporal tenía uno asignado
+        if vt.espacio_parqueo_id:
+            from apps.parqueos.models import EspacioParqueo
+            try:
+                esp = EspacioParqueo.objects.get(pk=vt.espacio_parqueo_id)
+                esp.estado = "disponible"
+                esp.save(update_fields=["estado"])
+                from apps.parqueos.schema import broadcast_disponibilidad
+                broadcast_disponibilidad(esp.zona_id)
+            except Exception:
+                pass
+            vt.espacio_parqueo = None
+            update_fields.append("espacio_parqueo")
+
+        vt.save(update_fields=update_fields)
 
         punto = PuntoAcceso.objects.filter(activo=True).first()
         if punto:

@@ -727,19 +727,37 @@ export default function GuardiaDashboard() {
             </div>
           )}
 
-          {/* ── Sugerencia de guía de parqueo tras entrada exitosa ── */}
+          {/* ── Espacio sugerido o guía de parqueo tras entrada exitosa ── */}
           {resultado?.ok && resultado.tipo === 'entrada' && (
-            <div className="bg-violet-50 border border-violet-200 rounded-xl p-3 flex items-center gap-3">
-              <span className="text-xl shrink-0">🅿</span>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-semibold text-violet-800">¿El propietario necesita orientación de parqueo?</p>
-                <p className="text-[10px] text-violet-600">Puede usar la guía interactiva del campus</p>
+            resultado.espacioSugerido ? (
+              <div className="bg-violet-50 border border-violet-300 rounded-xl p-3 flex items-center gap-3">
+                <span className="text-xl shrink-0">🅿</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-violet-800">Espacio disponible sugerido</p>
+                  <p className="text-sm font-black text-violet-900 font-mono">
+                    {resultado.espacioSugerido.zonaNombre} — #{resultado.espacioSugerido.numero}
+                  </p>
+                </div>
+                <a
+                  href={`/parqueos?zona=${resultado.espacioSugerido.zonaId}`}
+                  className="shrink-0 text-xs bg-violet-500 hover:bg-violet-600 text-white px-3 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap"
+                >
+                  Asignar →
+                </a>
               </div>
-              <a href="/parqueo-demo"
-                className="shrink-0 text-xs bg-violet-500 hover:bg-violet-600 text-white px-3 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap">
-                Ver guía →
-              </a>
-            </div>
+            ) : (
+              <div className="bg-violet-50 border border-violet-200 rounded-xl p-3 flex items-center gap-3">
+                <span className="text-xl shrink-0">🅿</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-violet-800">¿El propietario necesita orientación de parqueo?</p>
+                  <p className="text-[10px] text-violet-600">Puede usar la guía interactiva del campus</p>
+                </div>
+                <a href="/parqueo-demo"
+                  className="shrink-0 text-xs bg-violet-500 hover:bg-violet-600 text-white px-3 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap">
+                  Ver guía →
+                </a>
+              </div>
+            )
           )}
 
           {/* Indicador de reintento */}

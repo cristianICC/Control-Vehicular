@@ -62,20 +62,7 @@ def resolver_codigo(codigo: str, tipo_acceso: str = None) -> ResultadoValidacion
                 metodo_acceso="qr_dinamico",
             )
 
-    # ── Nivel 2: QR estático SHA-256 (legacy, compatibilidad) ───────────────
-    vehiculo_legacy = (
-        Vehiculo.objects.filter(codigo_qr=codigo_limpio).first()
-    )
-    if vehiculo_legacy:
-        validar_estado_vehiculo(vehiculo_legacy)
-        return ResultadoValidacion(
-            vehiculo=vehiculo_legacy,
-            qr_delegacion=None,
-            pase_temporal=None,
-            metodo_acceso="qr_permanente",
-        )
-
-    # ── Nivel 3: QR de delegación (optimistic locking con usos) ──────────
+    # ── Nivel 2: QR de delegación (optimistic locking con usos) ──────────
     qr = (
         QrSesion.objects
         .filter(codigo_hash=codigo_limpio)

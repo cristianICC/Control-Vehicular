@@ -7,6 +7,7 @@ export const REGISTRAR_ACCESO_MUTATION = gql`
       alertasDetectadas {
         id tipoAnomalia severidad descripcion fecha vehiculoPlaca
       }
+      espacioSugerido { espacioId numero zonaNombre zonaId }
     }
   }
 `
@@ -18,6 +19,15 @@ export const REGISTRAR_ACCESO_MANUAL_MUTATION = gql`
       alertasDetectadas {
         id tipoAnomalia severidad descripcion fecha vehiculoPlaca
       }
+      espacioSugerido { espacioId numero zonaNombre zonaId }
+    }
+  }
+`
+
+export const ASIGNAR_ESPACIO_TEMPORAL_MUTATION = gql`
+  mutation AsignarEspacioTemporal($vehiculoTemporalId: Int!, $espacioId: Int!) {
+    asignarEspacioTemporal(vehiculoTemporalId: $vehiculoTemporalId, espacioId: $espacioId) {
+      id placa espacio_parqueo_id
     }
   }
 `

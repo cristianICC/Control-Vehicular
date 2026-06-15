@@ -1,5 +1,5 @@
-import { useState, FormEvent } from 'react'
-import { useQuery, useMutation } from '@apollo/client'
+import { useState, FormEvent, useCallback, useRef } from 'react'
+import { useQuery, useMutation, useLazyQuery } from '@apollo/client'
 import {
   ParkingSquare, Plus, MapPin, Car, Clock, X, FileDown,
   CheckCircle2, AlertTriangle, User, CreditCard, Shield, Info,
@@ -59,22 +59,23 @@ export default function Parqueos() {
   const [error, setError]           = useState('')
 
   // ── Estado del modal de sesión (controlado) ───────────────────────────────
-  const [espacioSel, setEspacioSel] = useState<any>(null)   // espacio clickeado
-  const [vehiculoSel, setVehSel]    = useState<any>(null)   // vehículo elegido en modal
+  const [espacioSel, setEspacioSel]     = useState<any>(null)
+  const [vehiculoSel, setVehSel]        = useState<any>(null)
+  const [placaBusqueda, setPlacaBusq]   = useState('')
+  const [sugerencias, setSugerencias]   = useState<any[]>([])
+  const debounceRef                      = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // ── Queries ───────────────────────────────────────────────────────────────
   const { data: zonasData,    refetch: refetchZonas }    = useQuery(ZONAS_QUERY, { variables: { soloActivas: false }, fetchPolicy: 'cache-and-network' })
   const { data: espaciosData, refetch: refetchEspacios } = useQuery(ESPACIOS_POR_ZONA_QUERY, { variables: { zonaId: zonaSelId }, skip: !zonaSelId })
   const { data: categoriasData }  = useQuery(CATEGORIAS_ESPACIO_QUERY)
-  // Admin/Guardia ven todos los vehículos (para asignar espacios).
-  // Otros roles solo ven los suyos (historial personal de parqueo).
+  // Admin/Guardia usan typeahead; otros roles cargan solo sus propios vehículos
   const esPersonalFlag = esAdmin || esGuardia
   const { data: vehiculosData } = useQuery(VEHICULOS_QUERY, {
-    variables: {
-      propietarioId: esPersonalFlag ? undefined : usuario?.id,
-      estado: 'activo', porPagina: 200,
-    },
+    variables: { propietarioId: usuario?.id, estado: 'activo', porPagina: 20 },
+    skip: esPersonalFlag,  // admin/guardia usan typeahead, no carga masiva
   })
+  const [buscarVehiculosLazy] = useLazyQuery(VEHICULOS_QUERY, { fetchPolicy: 'network-only' })
   const { data: historialData }   = useQuery(HISTORIAL_SESIONES_QUERY, { variables: { vehiculoId: vehiculoHistId, limite: 15 }, skip: !vehiculoHistId })
   const { data: sesionesData,     refetch: refetchActivas } = useQuery(SESIONES_ACTIVAS_QUERY, { fetchPolicy: 'cache-and-network', skip: tab !== 'activas' })
   const { data: mapaData }        = useQuery(MAPA_PARQUEO_QUERY, { pollInterval: 15_000, fetchPolicy: 'cache-and-network', skip: tab !== 'mapa' })
@@ -113,32 +114,46 @@ export default function Parqueos() {
   })
 
   // ── Helpers ───────────────────────────────────────────────────────────────
-  function cerrarModal() { setModal(null); setError(''); setEspacioSel(null); setVehSel(null) }
+  function cerrarModal() {
+    setModal(null); setError(''); setEspacioSel(null); setVehSel(null)
+    setPlacaBusq(''); setSugerencias([])
+  }
 
   function abrirModalSesion(espacio?: any) {
     setError('')
     setEspacioSel(espacio ?? null)
     setVehSel(null)
+    setPlacaBusq(''); setSugerencias([])
     setModal('sesion')
   }
 
-  function handleVehiculoChange(e: React.ChangeEvent<HTMLSelectElement>) {
-    const v = vehiculos.find((v: any) => v.id === parseInt(e.target.value))
-    setVehSel(v ?? null)
+  const handlePlacaTypeahead = useCallback((valor: string) => {
+    setPlacaBusq(valor)
+    setVehSel(null)
+    setSugerencias([])
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    if (valor.trim().length < 2) return
+    debounceRef.current = setTimeout(async () => {
+      const res = await buscarVehiculosLazy({ variables: { buscar: valor.trim(), estado: 'activo', porPagina: 8 } })
+      setSugerencias(res.data?.vehiculos?.items ?? [])
+    }, 280)
+  }, [buscarVehiculosLazy])
+
+  function seleccionarSugerencia(v: any) {
+    setVehSel(v)
+    setPlacaBusq(`${v.placa} — ${v.marca} ${v.modelo}`)
+    setSugerencias([])
   }
 
   function handleIniciarSesion(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setError('')
     const f = new FormData(e.currentTarget)
-    const espacioId  = espacioSel?.id   ?? parseInt(f.get('espacioId') as string)
-    const vehiculoId = vehiculoSel?.id  ?? parseInt(f.get('vehiculoId') as string)
+    const espacioId  = espacioSel?.id  ?? parseInt(f.get('espacioId') as string)
+    const vehiculoId = vehiculoSel?.id ?? parseInt(f.get('vehiculoId') as string)
     if (!espacioId || !vehiculoId) { setError('Selecciona un espacio y un vehículo'); return }
-    // Si el guardia confirma a pesar de la advertencia de categoría, se envía el
-    // override explícito — el backend lo registra en el log de auditoría.
     const espacio  = espacioSel ?? espacios.find((esp: any) => esp.id === espacioId)
-    const vehiculo = vehiculoSel ?? vehiculos.find((v: any) => v.id === vehiculoId)
     const incompatible = espacio?.categoria
-      ? compatibilidadCategoria(espacio.categoria.nombre, vehiculo?.propietarioRoles ?? [], espacio.categoria.esDiscapacidad) === 'warn'
+      ? compatibilidadCategoria(espacio.categoria.nombre, vehiculoSel?.propietarioRoles ?? [], espacio.categoria.esDiscapacidad) === 'warn'
       : false
     iniciarSesion({ variables: { input: { espacioId, vehiculoId, permitirCategoriaIncompatible: incompatible } } })
   }
@@ -511,20 +526,54 @@ export default function Parqueos() {
               <p className="text-xs font-bold uppercase text-slate-400 tracking-wide mb-3 flex items-center gap-1.5">
                 <Car size={12} /> Vehículo a estacionar
               </p>
-              <select
-                name="vehiculoId"
-                required
-                value={vehiculoSel?.id ?? ''}
-                onChange={handleVehiculoChange}
-                className={cls}
-              >
-                <option value="">Buscar vehículo por placa...</option>
-                {vehiculos.map((v: any) => (
-                  <option key={v.id} value={v.id}>
-                    {v.placa} — {v.marca} {v.modelo} ({v.anio})
-                  </option>
-                ))}
-              </select>
+              {esPersonalFlag ? (
+                /* Admin/Guardia — typeahead server-side */
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Escribir placa... (ej: CRS-456)"
+                    value={placaBusqueda}
+                    onChange={e => handlePlacaTypeahead(e.target.value)}
+                    className={cls}
+                    autoComplete="off"
+                  />
+                  {sugerencias.length > 0 && (
+                    <ul className="absolute z-50 left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+                      {sugerencias.map((v: any) => (
+                        <li
+                          key={v.id}
+                          onClick={() => seleccionarSugerencia(v)}
+                          className="px-3 py-2.5 hover:bg-slate-50 cursor-pointer border-b border-slate-100 last:border-0"
+                        >
+                          <span className="font-mono font-bold text-slate-800">{v.placa}</span>
+                          <span className="text-slate-500 text-sm ml-2">{v.marca} {v.modelo} ({v.anio})</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {/* campo hidden para que FormData funcione */}
+                  {vehiculoSel && <input type="hidden" name="vehiculoId" value={vehiculoSel.id} />}
+                </div>
+              ) : (
+                /* Propietario — solo sus vehículos */
+                <select
+                  name="vehiculoId"
+                  required
+                  value={vehiculoSel?.id ?? ''}
+                  onChange={e => {
+                    const v = (vehiculosData?.vehiculos?.items ?? []).find((v: any) => v.id === parseInt(e.target.value))
+                    setVehSel(v ?? null)
+                  }}
+                  className={cls}
+                >
+                  <option value="">Seleccionar vehículo...</option>
+                  {(vehiculosData?.vehiculos?.items ?? []).map((v: any) => (
+                    <option key={v.id} value={v.id}>
+                      {v.placa} — {v.marca} {v.modelo}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               {/* Info del propietario — aparece al seleccionar vehículo */}
               {vehiculoSel && (

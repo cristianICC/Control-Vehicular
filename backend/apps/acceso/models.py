@@ -207,6 +207,11 @@ class VehiculoTemporal(models.Model):
     hora_salida    = models.DateTimeField(null=True, blank=True)
     activo         = models.BooleanField(default=True)
     observacion    = models.TextField(blank=True)
+    espacio_parqueo = models.ForeignKey(
+        "parqueos.EspacioParqueo",
+        on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="vehiculos_temporales",
+    )
     registrado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL, null=True, blank=True,

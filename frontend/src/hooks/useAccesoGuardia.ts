@@ -26,13 +26,21 @@ export interface AlertaInfo {
   vehiculoPlaca?: string
 }
 
+export interface EspacioSugerido {
+  espacioId:  number
+  numero:     string
+  zonaNombre: string
+  zonaId:     number
+}
+
 export interface ResultadoAcceso {
-  ok:      boolean
-  mensaje: string
-  placa?:  string
-  metodo?: string
-  tipo?:   'entrada' | 'salida'
-  alertas: AlertaInfo[]
+  ok:               boolean
+  mensaje:          string
+  placa?:           string
+  metodo?:          string
+  tipo?:            'entrada' | 'salida'
+  alertas:          AlertaInfo[]
+  espacioSugerido?: EspacioSugerido | null
 }
 
 export interface EstadoConexion {
@@ -163,12 +171,13 @@ export function useAccesoGuardia() {
       }))
       const tipoReal = (r.tipo ?? tipo) as 'entrada' | 'salida'
       mostrarResultado({
-        ok:      true,
-        mensaje: tipoReal === 'entrada' ? 'Entrada registrada' : 'Salida registrada',
-        placa:   r.placaVehiculo,
-        metodo:  r.metodoAcceso,
-        tipo:    tipoReal,
+        ok:               true,
+        mensaje:          tipoReal === 'entrada' ? 'Entrada registrada' : 'Salida registrada',
+        placa:            r.placaVehiculo,
+        metodo:           r.metodoAcceso,
+        tipo:             tipoReal,
         alertas,
+        espacioSugerido:  r.espacioSugerido ?? null,
       })
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error al registrar acceso'
@@ -226,12 +235,13 @@ export function useAccesoGuardia() {
       }))
       const tipoRealM = (r.tipo ?? tipo) as 'entrada' | 'salida'
       mostrarResultado({
-        ok:      true,
-        mensaje: tipoRealM === 'entrada' ? 'Entrada manual registrada' : 'Salida manual registrada',
-        placa:   r.placaVehiculo,
-        metodo:  'manual',
-        tipo:    tipoRealM,
-        alertas: alertasM,
+        ok:               true,
+        mensaje:          tipoRealM === 'entrada' ? 'Entrada manual registrada' : 'Salida manual registrada',
+        placa:            r.placaVehiculo,
+        metodo:           'manual',
+        tipo:             tipoRealM,
+        alertas:          alertasM,
+        espacioSugerido:  r.espacioSugerido ?? null,
       })
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error al registrar acceso'

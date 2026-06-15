@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
 import { ApolloProvider } from '@apollo/client'
 import { client } from './apollo/client'
 import PrivateRoute from './components/PrivateRoute'
@@ -22,10 +23,12 @@ import Reportes from './pages/Reportes'
 import GuardiaDashboard from './pages/GuardiaDashboard'
 import HistorialVehiculo from './pages/HistorialVehiculo'
 import Auditoria from './pages/Auditoria'
-import ParqueoDemo    from './pages/ParqueoDemo'
-import RastreoEnVivo  from './pages/RastreoEnVivo'
 import MisAccesos     from './pages/MisAccesos'
 import MiPaseQR      from './pages/MiPaseQR'
+
+// Lazy: páginas con Leaflet — se descargan solo cuando el usuario las visita
+const ParqueoDemo   = lazy(() => import('./pages/ParqueoDemo'))
+const RastreoEnVivo = lazy(() => import('./pages/RastreoEnVivo'))
 
 export default function App() {
   return (
@@ -59,8 +62,8 @@ export default function App() {
             <Route path="guardia" element={<PrivateRoute roles={['Administrador', 'Guardia']}><GuardiaDashboard /></PrivateRoute>} />
             <Route path="vehiculos/:vehiculoId/historial" element={<HistorialVehiculo />} />
             <Route path="auditoria" element={<PrivateRoute roles={['Administrador']}><Auditoria /></PrivateRoute>} />
-            <Route path="parqueo-demo"   element={<ParqueoDemo />} />
-            <Route path="rastreo-en-vivo" element={<RastreoEnVivo />} />
+            <Route path="parqueo-demo"   element={<Suspense fallback={<div className="flex items-center justify-center h-64 text-slate-400">Cargando mapa…</div>}><ParqueoDemo /></Suspense>} />
+            <Route path="rastreo-en-vivo" element={<Suspense fallback={<div className="flex items-center justify-center h-64 text-slate-400">Cargando mapa…</div>}><RastreoEnVivo /></Suspense>} />
             <Route path="mis-accesos"    element={<MisAccesos />} />
             <Route path="mi-pase-qr"     element={<MiPaseQR />} />
           </Route>
